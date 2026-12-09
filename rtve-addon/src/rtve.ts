@@ -1,6 +1,5 @@
 const API = 'https://www.rtve.es/api';
 const ZTNR = 'https://ztnr.rtve.es/ztnr';
-const RESOURCES = 'https://www.rtve.es/resources';
 // RTVE's CDN (Fastly) answers 403 to requests without a browser User-Agent.
 const UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36';
@@ -161,20 +160,33 @@ function toVideo(i: any): Video {
 
 // ---- programs index -------------------------------------------------------
 
-/** All ~4,700 programs, fetched once and refreshed every 6h. Audio-only (radio) programs are dropped. */
+// RTVE answers 403 to pages larger than ~200 items, so page in chunks of 200.
+const PROGRAMS_PAGE_SIZE = 200;
+let lastGoodPrograms: Program[] | undefined;
+
+/**
+ * All ~4,700 programs, fetched once and refreshed every 6h. Audio-only (radio)
+ * programs are dropped. If a refresh fails, the previous copy keeps being served.
+ */
 export function getPrograms(): Promise<Program[]> {
   return cached('programs', 6 * 3600_000, async () => {
-    const byId = new Map<string, Program>();
-    for (let page = 1; page <= 20; page++) {
-      const d = await getJson<any>(`${API}/programas.json?size=500&page=${page}`);
-      for (const i of d.page.items as any[]) {
-        if (String(i.htmlUrl ?? '').includes('/play/audios/')) continue;
-        if (i.pubState?.code && i.pubState.code !== 'ENPUB') continue;
-        byId.set(String(i.id), toProgram(i));
+    try {
+      const byId = new Map<string, Program>();
+      for (let page = 1; page <= 60; page++) {
+        const d = await getJson<any>(`${API}/programas.json?size=${PROGRAMS_PAGE_SIZE}&page=${page}`);
+        for (const i of d.page.items as any[]) {
+          if (String(i.htmlUrl ?? '').includes('/play/audios/')) continue;
+          if (i.pubState?.code && i.pubState.code !== 'ENPUB') continue;
+          byId.set(String(i.id), toProgram(i));
+        }
+        if (page >= d.page.totalPages) break;
       }
-      if (page >= d.page.totalPages) break;
+      lastGoodPrograms = [...byId.values()].sort((a, b) => a.name.localeCompare(b.name, 'es'));
+      return lastGoodPrograms;
+    } catch (e) {
+      if (lastGoodPrograms) return lastGoodPrograms;
+      throw e;
     }
-    return [...byId.values()].sort((a, b) => a.name.localeCompare(b.name, 'es'));
   });
 }
 
@@ -339,10 +351,16 @@ export function getStream(id: string): Promise<StreamInfo> {
     const info: StreamInfo = { sources: [], subtitles: [] };
 
     try {
-      const d = (await getJson<any>(`${ZTNR}/${id}.json`))['0'] ?? {};
-      const subs = (d.subtitulos ?? []) as { subtitulo: string; idioma: string }[];
-      info.subtitles = subs.map((s) => ({ lang: s.idioma, url: `${RESOURCES}/${s.subtitulo}` }));
+      const d = await getJson<any>(`https://api2.rtve.es/api/videos/${id}/subtitulos.json`);
+      info.subtitles = ((d.page?.items ?? []) as { src: string; lang: string }[])
+        .filter((s) => s.src && s.lang)
+        .map((s) => ({ lang: s.lang, url: s.src }));
+    } catch {
+      /* subtitles are optional */
+    }
 
+    try {
+      const d = (await getJson<any>(`${ZTNR}/${id}.json`))['0'] ?? {};
       const presets = ((d.presets ?? []) as { fichero: string; quality: string }[])
         .filter((p) => p.fichero && d.catuid)
         .sort((a, b) => QUALITY_ORDER.indexOf(a.quality) - QUALITY_ORDER.indexOf(b.quality));
