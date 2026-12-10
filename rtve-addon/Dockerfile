@@ -16,6 +16,7 @@ COPY package*.json ./
 RUN npm install --omit=dev
 
 COPY --from=builder /build/dist ./dist
+COPY public ./public
 
 EXPOSE 8000
 CMD ["node", "dist/server.js"]

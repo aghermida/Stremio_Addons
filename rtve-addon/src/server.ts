@@ -1,9 +1,13 @@
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { config } from './config.js';
 import { getCatalog, getManifest, getMeta, getStreams } from './addon.js';
 import { getPrograms } from './rtve.js';
 
 const app = express();
+app.set('trust proxy', true); // behind Caddy: req.protocol must reflect HTTPS
+const publicDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
 
 // Stremio Web fetches addons cross-origin from the browser.
 app.use((_req, res, next) => {
@@ -21,13 +25,18 @@ const handle =
   (fn: (req: Request, res: Response) => Promise<void>) => (req: Request, res: Response, next: NextFunction) =>
     fn(req, res).catch(next);
 
+app.get('/logo.png', (_req, res) => {
+  res.setHeader('Cache-Control', 'public, max-age=86400');
+  res.sendFile('logo.png', { root: publicDir });
+});
+
 app.get('/health', (_req, res) => {
   res.send('ok');
 });
 
 app.get(
   '/manifest.json',
-  handle(async (_req, res) => json(res, await getManifest(), 300))
+  handle(async (req, res) => json(res, await getManifest(`${req.protocol}://${req.get('host')}`), 300))
 );
 
 app.get(

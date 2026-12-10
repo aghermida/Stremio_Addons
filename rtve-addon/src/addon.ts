@@ -35,7 +35,7 @@ async function programsIn(group: Group): Promise<Program[]> {
 
 const genresOf = (programs: Program[]) => [...new Set(programs.map(genreOf))].sort((a, b) => a.localeCompare(b, 'es'));
 
-export async function getManifest() {
+export async function getManifest(baseUrl: string) {
   const [series, docs, shows, filmIndex] = await Promise.all([
     programsIn('series'),
     programsIn('documentales'),
@@ -56,7 +56,7 @@ export async function getManifest() {
     version: '1.0.0',
     name: 'RTVE Play',
     description: 'Series, documentales, programas y cine de RTVE Play.',
-    logo: 'https://www.rtve.es/favicon.ico',
+    logo: `${baseUrl}/logo.png`,
     resources: [
       'catalog',
       { name: 'meta', types: ['series', 'movie'], idPrefixes: ['rtve:'] },
